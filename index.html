@@ -157,7 +157,7 @@ function garmentMask(p,w,h,mode='auto',pale=false){
   const fit=useGradient?grad:flat;expected=useGradient?gradient:uniform;
   if(fit.coverage<.52)throw Error('Too many different background colors. Try a product-only photo or use your iPad’s subject lift.');
   const nearWhite=Math.min(...base)>185&&Math.max(...base)-Math.min(...base)<36;
-  const strength=mode==='auto'?(pale||nearWhite?'gentle':'balanced'):mode;
+  const strength=mode==='auto'?(nearWhite?'gentle':pale&&Math.min(...base)<160?'strong':'balanced'):mode;
   // Gentle can distinguish subtle white-on-white edges; strong handles mildly uneven color.
   cutoff=strength==='gentle'?Math.min(11,Math.max(2.5,fit.lowNoise*2+2)):strength==='strong'?Math.min(36,Math.max(18,fit.noise*2.2+8)):Math.min(23,Math.max(8,fit.noise*2+4));
   edgeCutoff=strength==='gentle'?Math.max(3,fit.lowNoise*2+2):cutoff+1;
@@ -183,7 +183,24 @@ function garmentMask(p,w,h,mode='auto',pale=false){
  if(maxX-minX<w*.08||maxY-minY<h*.08||count/n<.035)throw Error('Not enough of the garment could be isolated. Your current photo was kept.');
  // If a pale object has only a thin outline remaining, do not automatically erase it.
  if(!transparent&&(pale||mode==='gentle')&&count/((maxX-minX+1)*(maxY-minY+1))<.13)throw Error('The clothing blends into the background. Your current photo was kept; try a photo with clearer edges.');
- return {removed,minX,minY,maxX,maxY,count};
+ return {removed,minX,minY,maxX,maxY,count,expected};
+}
+// Remove color spill from compressed photo edges by estimating their original alpha.
+// Only adjust pixels close to the outside and only with a high-contrast background.
+function refineGarmentEdges(p,w,h,mask){
+ const {removed,expected}=mask;if(!expected)return;
+ const n=w*h,depth=new Uint8Array(n);for(let j=0;j<n;j++)depth[j]=removed[j]?0:255;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){let j=y*w+x;if(x>0)depth[j]=Math.min(depth[j],depth[j-1]+1);if(y>0)depth[j]=Math.min(depth[j],depth[j-w]+1)}
+ for(let y=h-1;y>=0;y--)for(let x=w-1;x>=0;x--){let j=y*w+x;if(x<w-1)depth[j]=Math.min(depth[j],depth[j+1]+1);if(y<h-1)depth[j]=Math.min(depth[j],depth[j+w]+1)}
+ const original=new Uint8ClampedArray(p),rays=[[1,0],[-1,0],[0,1],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]];
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){let j=y*w+x;if(depth[j]===0||depth[j]>5)continue;let near=-1;
+  for(let radius=1;radius<=7&&near<0;radius++)for(const [dx,dy] of rays){let xx=x+dx*radius,yy=y+dy*radius;if(xx>=0&&xx<w&&yy>=0&&yy<h&&depth[yy*w+xx]>=6){near=yy*w+xx;break}}
+  if(near<0)continue;const i=j*4,k=near*4,bg=expected(x,y),f=[original[k],original[k+1],original[k+2]],v=f.map((c,k)=>c-bg[k]),den=v.reduce((a,c)=>a+c*c,0);
+  if(den<6400)continue;const c=[original[i],original[i+1],original[i+2]],alpha=Math.max(0,Math.min(1,v.reduce((a,d,k)=>a+d*(c[k]-bg[k]),0)/den));
+  if(alpha>=.94)continue;const residual=Math.max(...c.map((value,k)=>Math.abs(value-bg[k]-alpha*v[k])));if(residual>30)continue;
+  if(alpha<.12){p[i+3]=0;removed[j]=1;continue}
+  p[i+3]=Math.round(original[i+3]*alpha);for(let k=0;k<3;k++)p[i+k]=Math.round(Math.max(0,Math.min(255,bg[k]+(c[k]-bg[k])/Math.max(.15,alpha))));
+ }
 }
 async function isolateGarment(src,mode='auto',pale=false){
  const img=await loadImage(src,true),c=document.createElement('canvas'),ratio=Math.min(1,800/Math.max(img.naturalWidth,img.naturalHeight));
@@ -191,10 +208,11 @@ async function isolateGarment(src,mode='auto',pale=false){
  if(w<8||h<8)throw Error('Choose a larger product photo.');
  const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(img,0,0,w,h);
  let frame;try{frame=ctx.getImageData(0,0,w,h)}catch(e){throw Error('This store blocks photo cleanup. Save the photo to your iPad and upload it instead.')}
- const p=frame.data,{removed,minX,minY,maxX,maxY}=garmentMask(p,w,h,mode,pale);
+ const p=frame.data,mask=garmentMask(p,w,h,mode,pale),{removed,minX,minY,maxX,maxY}=mask;
+ refineGarmentEdges(p,w,h,mask);
  for(let j=0;j<removed.length;j++)if(removed[j])p[j*4+3]=0;
  ctx.putImageData(frame,0,0);const out=document.createElement('canvas');out.width=maxX-minX+1;out.height=maxY-minY+1;out.getContext('2d').drawImage(c,minX,minY,out.width,out.height,0,0,out.width,out.height);
- return encodePhoto(out);
+ return encodePhoto(out,.94);
 }
 async function cleanCurrentPhoto(auto=false){
  const current=$('fImage').value.trim()||photoData,src=originalPhoto||current;if(!src)return;
@@ -208,7 +226,7 @@ async function readPhoto(file){
  const data=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(file)});
  try{
  const img=await new Promise((resolve,reject)=>{let i=new Image();i.onload=()=>resolve(i);i.onerror=reject;i.src=data});let c=document.createElement('canvas'),ratio=Math.min(1,800/Math.max(img.naturalWidth,img.naturalHeight));
- c.width=Math.max(1,Math.round(img.naturalWidth*ratio));c.height=Math.max(1,Math.round(img.naturalHeight*ratio));let ctx=c.getContext('2d');ctx.drawImage(img,0,0,c.width,c.height);return encodePhoto(c,.8);
+ c.width=Math.max(1,Math.round(img.naturalWidth*ratio));c.height=Math.max(1,Math.round(img.naturalHeight*ratio));let ctx=c.getContext('2d');ctx.drawImage(img,0,0,c.width,c.height);return encodePhoto(c,.9);
  }catch(e){if(file.size<500000)return data;throw Error('Unable to read photo. Try a JPG or screenshot.')}
 }
 $('fFile').onchange=async()=>{let file=$('fFile').files[0],version=formVersion,op=++photoVersion;if(!file)return;$('addSaveBtn').disabled=true;try{let next=await readPhoto(file);if(version!==formVersion||op!==photoVersion)return;photoData=next;originalPhoto='';photoRemoved=false;$('fImage').value='';updatePreview();await cleanCurrentPhoto(true)}catch(e){if(version===formVersion)toast(e.message||'Could not read photo')}finally{if(version===formVersion)$('addSaveBtn').disabled=false}};
