@@ -28,6 +28,7 @@
 .closet-tools #search{min-width:160px;flex:1 1 210px}.closet-tools select{flex:0 1 auto;max-width:100%}
 .cleanup-settings{display:flex;align-items:center;gap:7px;margin-top:9px;flex-wrap:wrap}.cleanup-settings label{font-size:10px;margin:0}.cleanup-settings select{width:auto;max-width:100%;font-size:11px;padding:6px 8px}
 @media(max-width:700px){.closet-tools #search{flex-basis:100%}.closet-tools select{flex:1 1 120px;min-width:0}}
+.storage-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:15px 0 0}.storage-row .hint{margin:0;flex:1 1 200px}.storage-actions{display:flex;gap:7px;flex-wrap:wrap}.storage-actions .btn{font-size:10px;padding:9px 11px}
 </style>
 </head>
 <body>
@@ -46,7 +47,7 @@
 <main id="closetPage" class="hidden">
 <div class="hero"><div><div class="eyebrow">YOUR COLLECTION</div><h1>My closet.</h1><div class="sub">Everything you own, thoughtfully organized.</div></div><button class="btn green" id="addBtn">＋ ADD A PIECE</button></div>
 <div class="closet-tools"><input class="field" id="search" placeholder="Search your wardrobe…" style="flex:1"><select class="field" id="filter"><option value="All">All categories</option><option>Outerwear</option><option>Top</option><option>Inner shirt</option><option>Bottoms</option><option>Shoes</option><option>Accessories</option></select><select class="field" id="brandFilter" aria-label="Filter by brand"><option value="all">All brands</option></select><select class="field" id="brandSort" aria-label="Sort wardrobe"><option value="newest">Recently added</option><option value="brandAsc">Brand A–Z</option><option value="brandDesc">Brand Z–A</option></select></div>
-<div class="closet-grid" id="closetGrid"></div><div class="hint">Tap Edit on a piece to update its details or photo. Import links whenever supported, or select a photo from your device. Your wardrobe stays on this device.</div>
+<div class="closet-grid" id="closetGrid"></div><div class="storage-row"><div class="hint" id="storageNote" role="status">Opening your wardrobe…</div><div class="storage-actions"><button class="btn light" id="backupBtn" type="button">EXPORT BACKUP</button><button class="btn light" id="restoreBackupBtn" type="button">IMPORT BACKUP</button><input class="hidden" id="backupFile" type="file" accept=".json,application/json"></div></div>
 </main>
 <main id="savedPage" class="hidden">
 <div class="hero"><div><div class="eyebrow">YOUR PERSONAL LOOKBOOK</div><h1>Saved looks.</h1><div class="sub">Combinations worth coming back to.</div></div></div>
@@ -55,7 +56,7 @@
 </div>
 <div class="modalback" id="modalBack"><div class="modal"><h2 id="modalTitle">Add to your closet</h2><p>Import a product link or enter details yourself. Review the fields and photo before saving.</p>
 <div class="formgrid">
-<div class="wide"><label for="fUrl">PRODUCT LINK</label><div class="import-row"><input class="field" id="fUrl" type="url" placeholder="https://…"><button class="btn green" id="importBtn" type="button">IMPORT LINK</button></div><div class="import-status" id="importStatus" role="status">Import may send the public product URL to Microlink, a free metadata service.</div></div>
+<div class="wide"><label for="fUrl">PRODUCT LINK</label><div class="import-row"><input class="field" id="fUrl" type="url" placeholder="https://…"><button class="btn green" id="importBtn" type="button">IMPORT LINK</button></div><div class="import-status" id="importStatus" role="status">Import tries the retailer first, then free metadata services for public product links.</div></div>
 <div><label>ITEM NAME</label><input class="field" id="fName" placeholder="e.g. Relaxed wool coat"></div>
 <div><label>BRAND</label><input class="field" id="fBrand" placeholder="e.g. COS"></div>
 <div><label>CATEGORY</label><select class="field" id="fCat"><option>Outerwear</option><option>Top</option><option>Inner shirt</option><option>Bottoms</option><option>Shoes</option><option>Accessories</option></select></div>
@@ -70,12 +71,41 @@
 <div class="modal-actions"><button class="btn light" id="cancelBtn">CANCEL</button><button class="btn" id="addSaveBtn">ADD TO WARDROBE</button></div>
 </div></div><div class="toast" id="toast"></div>
 <script>
-const KEY='forme_wardrobe_v1',SKEY='forme_saved_v1';
-let items=JSON.parse(localStorage.getItem(KEY)||'[]'),saved=JSON.parse(localStorage.getItem(SKEY)||'[]'),current={},weather={temp:null,code:null,rain:0,location:'Local weather'};
+const KEY='forme_wardrobe_v1',SKEY='forme_saved_v1',DB_NAME='forme_wardrobe_db_v2',DB_MARK='forme_db_ready_v2';
+let legacyProblem=false;
+function readLegacy(key){try{const raw=localStorage.getItem(key);if(!raw)return [];const parsed=JSON.parse(raw);if(!Array.isArray(parsed))throw Error('Invalid wardrobe');return parsed}catch(e){legacyProblem=true;return []}}
+let items=readLegacy(KEY),saved=readLegacy(SKEY),current={},weather={temp:null,code:null,rain:0,location:'Local weather'};
+let db=null,storageMode='loading',storageBusy=false,storageReady=false;
+function openWardrobeDB(){return new Promise((resolve,reject)=>{if(!window.indexedDB){reject(Error('Expanded storage is unavailable'));return}let opened=false;const req=indexedDB.open(DB_NAME,1),timer=setTimeout(()=>{opened=true;reject(Error('Expanded storage did not open'))},8000);req.onupgradeneeded=()=>{const d=req.result;if(!d.objectStoreNames.contains('state'))d.createObjectStore('state');if(!d.objectStoreNames.contains('imports'))d.createObjectStore('imports')};req.onsuccess=()=>{clearTimeout(timer);if(opened){req.result.close();return}opened=true;resolve(req.result)};req.onerror=()=>{clearTimeout(timer);opened=true;reject(req.error||Error('Could not open storage'))};req.onblocked=()=>{clearTimeout(timer);opened=true;reject(Error('Close other FORME tabs and reopen'))}})}
+function dbRead(store,key){return new Promise((resolve,reject)=>{try{const tx=db.transaction(store,'readonly'),req=tx.objectStore(store).get(key);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);tx.onabort=()=>reject(tx.error||Error('Storage read interrupted'))}catch(e){reject(e)}})}
+function dbWrite(store,key,value){return new Promise((resolve,reject)=>{try{const tx=db.transaction(store,'readwrite');tx.objectStore(store).put(value,key);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error||Error('Storage write failed'));tx.onabort=()=>reject(tx.error||Error('Storage write interrupted'))}catch(e){reject(e)}})}
+function storageStatus(message){$('storageNote').textContent=message}
+function storageError(e){return e?.name==='QuotaExceededError'?'Device storage is full. Free some iPad space, then retry; your existing wardrobe is unchanged.':'Could not save to device storage. Keep this tab open and export a backup before retrying.'}
+async function initializeStorage(){
+ $('addBtn').disabled=true;$('saveBtn').disabled=true;$('restoreBackupBtn').disabled=true;$('backupBtn').disabled=true;
+ let marked=false;try{marked=localStorage.getItem(DB_MARK)==='1'}catch(e){}
+ try{db=await openWardrobeDB();let state=await dbRead('state','wardrobe');if(state){if(!Array.isArray(state.items)||!Array.isArray(state.saved))throw Error('Invalid saved wardrobe');items=state.items;saved=state.saved}else{if(legacyProblem||marked)throw Error('Existing storage could not be read');await dbWrite('state','wardrobe',{items,saved,version:2,updatedAt:Date.now()});let check=await dbRead('state','wardrobe');if(!check||check.items.length!==items.length||check.saved.length!==saved.length)throw Error('Migration verification failed')}
+ storageMode='indexeddb';storageReady=true;try{localStorage.setItem(DB_MARK,'1')}catch(e){};storageStatus('Stored on this device · Expanded photo storage. Export a backup whenever you like.');
+ db.onversionchange=()=>{db.close();storageReady=false;storageStatus('Storage changed in another tab. Reload FORME before making edits.')};
+ }catch(e){if(db||marked||legacyProblem){storageMode='blocked';storageStatus('Could not open your saved wardrobe. Reload in Safari; your existing data was not deleted.')}else{storageMode='legacy';storageReady=true;storageStatus('Expanded storage is unavailable in this browser. Open in regular Safari for larger photo storage.')}}
+ $('addBtn').disabled=!storageReady;$('saveBtn').disabled=!storageReady;$('restoreBackupBtn').disabled=!storageReady;$('backupBtn').disabled=storageMode==='blocked';render();
+}
+async function commitWardrobe(nextItems,nextSaved){
+ if(!storageReady)throw Error('Wardrobe storage is not ready. Reload the page.');
+ if(storageBusy)throw Error('Another change is saving. Try again in a moment.');
+ storageBusy=true;
+ try{if(storageMode==='indexeddb')await dbWrite('state','wardrobe',{items:nextItems,saved:nextSaved,version:2,updatedAt:Date.now()});
+ else if(storageMode==='legacy'){if(nextItems!==items)localStorage.setItem(KEY,JSON.stringify(nextItems));if(nextSaved!==saved)localStorage.setItem(SKEY,JSON.stringify(nextSaved))}
+ else throw Error('Storage is not ready');
+ items=nextItems;saved=nextSaved;
+ if(storageMode==='indexeddb')storageStatus('Stored on this device · Expanded photo storage. Export a backup whenever you like.');
+ }finally{storageBusy=false}
+}
+function canEdit(){if(storageReady&&!storageBusy)return true;toast(storageBusy?'Saving your wardrobe…':'Wardrobe is still opening. Try again in a moment.');return false}
 const cats=['Outerwear','Top','Inner shirt','Bottoms','Shoes'];
 const colors={Black:'#252525',White:'#f8f7f2',Grey:'#999b9b',Navy:'#27384e',Blue:'#527ba5',Brown:'#76513c',Beige:'#c6b79c',Cream:'#e8dfca',Olive:'#69704a',Green:'#52715c',Burgundy:'#713c4b',Other:'#b7a99b'};
 const $=id=>document.getElementById(id);
-function persist(){localStorage.setItem(KEY,JSON.stringify(items));localStorage.setItem(SKEY,JSON.stringify(saved));render()}
+function saveFailure(e){const message=storageError(e);toast(message);storageStatus(message)}
 function esc(s=''){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function toast(t){$('toast').textContent=t;$('toast').classList.add('show');setTimeout(()=>$('toast').classList.remove('show'),2200)}
 function imageHTML(it){return it.image?`<img class="${it.originalImage?'is-cutout':''}" src="${esc(it.image)}" alt="${esc(it.name)}" onerror="this.style.display='none'">`:''}
@@ -85,16 +115,16 @@ function brandKey(item){return String(item.brand||'').trim().toLocaleLowerCase()
 function syncBrandFilter(){const select=$('brandFilter'),prev=select.value,brands=new Map();for(const item of items){let key=brandKey(item);if(key&&!brands.has(key))brands.set(key,String(item.brand).trim())}select.replaceChildren(new Option('All brands','all'));for(const [key,label] of [...brands].sort((a,b)=>brandCollator.compare(a[1],b[1])))select.add(new Option(label,'brand:'+key));if(items.some(x=>!brandKey(x)))select.add(new Option('No brand','none'));select.value=[...select.options].some(o=>o.value===prev)?prev:'all'}
 function closetSelection(list,q,category,brand,sort){let out=list.filter(x=>(category==='All'||x.cat===category)&&(brand==='all'||(brand==='none'?!brandKey(x):brand==='brand:'+brandKey(x)))&&[x.name,x.brand,x.color,x.style].join(' ').toLowerCase().includes(q));if(sort==='brandAsc'||sort==='brandDesc'){const order=sort==='brandAsc'?1:-1;out.sort((a,b)=>{let ak=brandKey(a),bk=brandKey(b);if(!ak&&bk)return 1;if(ak&&!bk)return -1;return order*brandCollator.compare(ak,bk)||brandCollator.compare(a.name||'',b.name||'')})}return out}
 function renderCloset(){syncBrandFilter();let q=$('search').value.trim().toLowerCase(),f=$('filter').value;let list=closetSelection(items,q,f,$('brandFilter').value,$('brandSort').value);$('closetGrid').innerHTML=list.length?list.map(it=>`<article class="item-card"><button class="delete" onclick="removeItem('${it.id}')">×</button><div class="item-img">${imageHTML(it)}</div><div class="item-meta"><b>${esc(it.name)}</b><span>${esc(it.brand||'')} · ${esc(it.cat)}</span><span>${esc(it.color)} · ${esc(it.style)}</span><span class="tag">${esc(it.season)}</span>${it.material?`<span>${esc(it.material)}</span>`:""}<button class="btn light" onclick="editItem(&quot;${it.id}&quot;)">EDIT ITEM</button></div></article>`).join(''):`<div class="empty" style="grid-column:1/-1">${items.length?'No pieces match your search.':'Your closet is waiting. Add your first piece to begin.'}</div>`}
-function removeItem(id){if(!confirm('Remove this piece from your wardrobe?'))return;items=items.filter(x=>x.id!==id);cats.forEach(c=>{if(current[c]===id)current[c]=null});persist();toast('Piece removed')}
+async function removeItem(id){if(!canEdit()||!confirm('Remove this piece from your wardrobe?'))return;try{await commitWardrobe(items.filter(x=>x.id!==id),saved);cats.forEach(c=>{if(current[c]===id)current[c]=null});render();toast('Piece removed')}catch(e){saveFailure(e)}}
 function optionsFor(cat){return items.filter(x=>x.cat===cat)}
 function renderOutfit(){let grid=$('outfitGrid');grid.innerHTML=cats.map((c,i)=>{let it=items.find(x=>x.id===current[c]);let opts=optionsFor(c);return `<div class="slot"><div class="slot-photo">${it?imageHTML(it):`<div class="slot-empty">${opts.length?'Choose a piece':'Add '+c.toLowerCase()}</div>`}<span class="slot-no">0${i+1}</span></div><div class="slot-info"><b>${c}</b><span>${it?esc(it.name):'Not selected'}</span><select aria-label="Choose ${c}" onchange="choose('${c}',this.value)"><option value="">Choose ${c.toLowerCase()}…</option>${opts.map(x=>`<option value="${x.id}" ${it&&it.id===x.id?'selected':''}>${esc(x.name)}${x.brand?' · '+esc(x.brand):''}</option>`).join('')}</select></div></div>`}).join('');let chosen=cats.map(c=>items.find(x=>x.id===current[c])).filter(Boolean);let unique=[...new Set(chosen.map(x=>x.color))];$('styleNotes').innerHTML=`<span>COLOR STORY <b>${unique.length?unique.join(' · '):'—'}</b></span><span>WEATHER FIT <b>${weather.temp===null?'—':(weather.temp<12?'Layered':weather.temp<21?'Light layers':'Warm-weather')}</b></span><span>PIECES <b>${chosen.length}/5 selected</b></span>`}
 function choose(c,id){current[c]=id||null;renderOutfit()}
 function generate(){let temp=weather.temp;for(let c of cats){let pool=optionsFor(c);if(c==='Outerwear'&&temp!==null&&temp>=23)pool=[];if(c==='Top'&&temp!==null&&temp>=26)pool=pool.filter(x=>x.season!=='Winter');if(c==='Outerwear'&&temp!==null&&temp<10&&pool.length)pool=pool.filter(x=>x.season!=='Summer');if(pool.length){let preferred=pool.filter(x=>x.season==='All-season'||(temp===null?true:temp<12?['Winter','Autumn'].includes(x.season):temp<22?['Spring','Autumn'].includes(x.season):['Summer','Spring'].includes(x.season)));let candidates=preferred.length?preferred:pool;current[c]=candidates[Math.floor(Math.random()*candidates.length)].id}else current[c]=null}
 $('outfitTitle').textContent='A considered combination';$('outfitContext').textContent=weather.temp===null?'YOUR WARDROBE EDIT':`${Math.round(weather.temp)}°C · WEATHER-AWARE LOOK`;renderOutfit();toast('A new combination is ready')}
-function saveLook(){let chosen=cats.map(c=>current[c]||null);if(!chosen.some(Boolean)){toast('Choose some pieces first');return}saved.unshift({id:Date.now(),name:'Look '+(saved.length+1),date:new Date().toLocaleDateString(),pieces:chosen});persist();toast('Look saved to your lookbook')}
+async function saveLook(){if(!canEdit())return;let chosen=cats.map(c=>current[c]||null);if(!chosen.some(Boolean)){toast('Choose some pieces first');return}try{await commitWardrobe(items,[{id:Date.now(),name:'Look '+(saved.length+1),date:new Date().toLocaleDateString(),pieces:chosen},...saved]);render();toast('Look saved to your lookbook')}catch(e){saveFailure(e)}}
 function renderSaved(){$('savedGrid').innerHTML=saved.length?saved.map(s=>{let its=s.pieces.map(id=>items.find(x=>x.id===id)).filter(Boolean);return `<article class="panel saved-card"><div class="eyebrow">${esc(s.date)}</div><h3>${esc(s.name)}</h3><div class="minirow">${its.map(x=>`<div class="mini-photo">${imageHTML(x)}</div>`).join('')}</div><div class="hint">${its.map(x=>esc(x.name)).join(' · ')}</div><div style="display:flex;gap:7px;margin-top:12px"><button class="btn light" onclick="loadLook(${s.id})">WEAR THIS</button><button class="btn light" onclick="deleteLook(${s.id})">DELETE</button></div></article>`}).join(''):`<div class="empty" style="grid-column:1/-1">Your favorite combinations will live here.</div>`}
 function loadLook(id){let s=saved.find(x=>x.id===id);if(!s)return;current={};s.pieces.forEach(id=>{let it=items.find(x=>x.id===id);if(it&&cats.includes(it.cat))current[it.cat]=it.id});showPage('studio');renderOutfit();toast('Look loaded')}
-function deleteLook(id){saved=saved.filter(x=>x.id!==id);persist()}
+async function deleteLook(id){if(!canEdit())return;try{await commitWardrobe(items,saved.filter(x=>x.id!==id));render()}catch(e){saveFailure(e)}}
 function showPage(p){['studio','closet','saved'].forEach(x=>$(x+'Page').classList.toggle('hidden',x!==p));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===p));if(p==='closet')renderCloset()}
 document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>showPage(b.dataset.page));
 $('generateBtn').onclick=generate;$('shuffleBtn').onclick=generate;$('saveBtn').onclick=saveLook;$('clearBtn').onclick=()=>{current={};renderOutfit()};
@@ -112,15 +142,20 @@ function updatePreview(){
 }
 function closeItemForm(){formVersion++;if(importController)importController.abort();importController=null;$('modalBack').classList.remove('show');$('importBtn').disabled=false;$('importBtn').textContent='IMPORT LINK';$('addSaveBtn').disabled=false}
 function openItemForm(it){
+ if(!canEdit())return;
  formVersion++;photoVersion++;if(importController)importController.abort();importController=null;
  editingId=it?it.id:null;photoData=it?.image?.startsWith('data:')?it.image:'';originalPhoto=it?.originalImage||'';photoRemoved=false;
  const v={fUrl:it?.url||'',fName:it?.name||'',fBrand:it?.brand||'',fCat:it?.cat||'Top',fColor:it?.color||'Other',fStyle:it?.style||'Minimal',fSeason:it?.season||'All-season',fImage:it?.image&&!photoData?it.image:'',fMaterial:it?.material||'',fPrice:it?.price||'',fDescription:it?.description||''};
  for(const id of formFields)$(id).value=v[id];
  $('cleanupMode').value=it?.cleanupMode||'auto';if(!$('cleanupMode').value)$('cleanupMode').value='auto';$('fFile').value='';$('modalTitle').textContent=it?'Edit wardrobe piece':'Add to your closet';$('addSaveBtn').textContent=it?'SAVE CHANGES':'ADD TO WARDROBE';$('addSaveBtn').disabled=false;$('importBtn').disabled=false;$('importBtn').textContent='IMPORT LINK';
- importStatus('Import may send the public product URL to Microlink, a free metadata service.');updatePreview();$('modalBack').classList.add('show');
+ importStatus('Import tries the retailer first, then free metadata services for public product links.');updatePreview();$('modalBack').classList.add('show');
 }
 function editItem(id){let it=items.find(x=>x.id===id);if(it)openItemForm(it)}
 $('addBtn').onclick=()=>openItemForm(null);$('cancelBtn').onclick=closeItemForm;
+$('backupBtn').onclick=()=>{if(!storageReady)return;const blob=new Blob([JSON.stringify({format:'forme-wardrobe',version:2,items,saved},null,0)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='forme-wardrobe-backup-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);toast('Your backup is ready to download')};
+$('restoreBackupBtn').onclick=()=>{if(canEdit())$('backupFile').click()};
+function validBackup(data){return data&&data.format==='forme-wardrobe'&&Array.isArray(data.items)&&Array.isArray(data.saved)&&data.items.every(x=>x&&typeof x.id==='string'&&/^i\d+$/.test(x.id)&&typeof x.name==='string'&&(!x.image||typeof x.image==='string'&&(x.image.startsWith('data:image/')||validURL(x.image)))&&(!x.originalImage||typeof x.originalImage==='string'&&(x.originalImage.startsWith('data:image/')||validURL(x.originalImage))))&&data.saved.every(x=>x&&Number.isSafeInteger(x.id)&&typeof x.name==='string'&&Array.isArray(x.pieces))}
+$('backupFile').onchange=async()=>{const input=$('backupFile'),file=input.files[0];input.value='';if(!file||!canEdit())return;try{const data=JSON.parse(await file.text());if(!validBackup(data))throw Error('This is not a valid FORME backup.');if(!canEdit())return;const known=new Set(items.map(x=>x.id)),looks=new Set(saved.map(x=>x.id));const incoming=data.items.filter(x=>{if(known.has(x.id))return false;known.add(x.id);return true}),incomingLooks=data.saved.filter(x=>{if(looks.has(x.id))return false;looks.add(x.id);return true});if(!incoming.length&&!incomingLooks.length){toast('Everything in this backup is already in your wardrobe.');return}if(!confirm('Merge '+incoming.length+' pieces and '+incomingLooks.length+' looks? Existing items will not be overwritten.'))return;await commitWardrobe([...items,...incoming],[...saved,...incomingLooks]);render();toast('Backup imported')}catch(e){if(e.message==='This is not a valid FORME backup.')toast(e.message);else saveFailure(e)}};
 $('search').oninput=renderCloset;$('filter').onchange=renderCloset;$('brandFilter').onchange=renderCloset;$('brandSort').onchange=renderCloset;
 $('fImage').oninput=()=>{photoVersion++;photoData='';originalPhoto='';photoRemoved=false;$('fFile').value='';updatePreview()};
 $('removePhoto').onclick=()=>{photoVersion++;photoData='';originalPhoto='';photoRemoved=true;$('fImage').value='';$('fFile').value='';updatePreview()};
@@ -247,51 +282,102 @@ function mergeDetails(a,b){let x={...a};for(let k in b)if(b[k])x[k]=b[k];return 
 async function timedFetch(url,signal,ms){let c=new AbortController(),fn=()=>c.abort();if(signal.aborted)c.abort();signal.addEventListener('abort',fn,{once:true});let t=setTimeout(()=>c.abort(),ms);try{return await fetch(url,{signal:c.signal,credentials:'omit'})}finally{clearTimeout(t);signal.removeEventListener('abort',fn)}}
 function cleanName(s){return String(s||'').replace(/\s+[|–—]\s+.*$/,'').replace(/\s+-\s+COS(?:\s+.*)?$/i,'').trim().slice(0,160)}
 function blockedTitle(s){return !s||/access denied|just a moment|verify (you|your)|captcha|request blocked|forbidden|page not found|robot check|attention required|enable javascript|error 404/i.test(s)}
-let importCache=new Map();
+let importCache=new Map(),serviceCooldown={reader:0,microlink:0};
+function productURL(raw){const href=validURL(raw);if(!href)return '';let u=new URL(href);u.hash='';for(const k of [...u.searchParams.keys()])if(!/^(variant|sku|pid|productid|product_id|id|color|colour|size|dwvar_[a-z0-9_]+)$/i.test(k))u.searchParams.delete(k);u.searchParams.sort();return u.href}
+function publicRetailURL(raw){try{const u=new URL(raw),host=u.hostname.toLowerCase();return !u.port&&host.includes('.')&&!/^(localhost|\d+\.\d+\.\d+\.\d+)$/.test(host)&&!/(\.local|\.internal|\.test|\.localhost)$/.test(host)&&!host.includes(':')}catch(e){return false}}
+function rememberLimit(name,r,defaultMs){let v=r.headers.get('Retry-After'),seconds=Number(v),date=Date.parse(v),ms=v?(Number.isFinite(seconds)?seconds*1000:Number.isFinite(date)?date-Date.now():defaultMs):defaultMs;serviceCooldown[name]=Date.now()+Math.max(30000,Math.min(ms,86400000));}
+async function getCachedProduct(url){
+ if(importCache.has(url))return importCache.get(url);
+ if(db&&storageMode==='indexeddb')try{const entry=await dbRead('imports',url);if(entry&&entry.expires>Date.now()&&entry.data?.image){importCache.set(url,entry.data);return entry.data}}catch(e){}
+ const existing=items.find(x=>productURL(x.url||'')===url&&(x.originalImage||x.image));if(existing)return {title:existing.name,brand:existing.brand,color:existing.color,category:existing.cat,material:existing.material,description:existing.description,price:existing.price,image:existing.originalImage||existing.image};return null
+}
+async function cacheProduct(url,data){if(!data.image||data.image.startsWith('data:'))return;importCache.set(url,data);if(db&&storageMode==='indexeddb')try{await dbWrite('imports',url,{data,expires:Date.now()+14*86400000})}catch(e){}}
+function plainText(html){return new DOMParser().parseFromString(String(html||''),'text/html').body.textContent.trim().slice(0,1000)}
+function parseShopifyProduct(p,base,variant){if(!p||typeof p.title!=='string'||!p.id||!Array.isArray(p.variants))return {};const v=p.variants.find(x=>String(x.id)===String(variant)),image=validURL(firstString(v?.featured_image)||firstString(p.featured_image)||firstString(p.images),base);return {title:p.title,brand:firstString(p.vendor),image,description:plainText(p.description),category:firstString(p.type),color:firstString(v?.public_title)}}
+function readerProduct(raw,base,hint={}){
+ let payload;try{payload=JSON.parse(raw);if(payload&&payload.data)payload=payload.data;else payload=null}catch(e){}
+ let body=String(payload?.content||raw),title=String(payload?.title||body.match(/^Title:\s*(.+)$/m)?.[1]||hint.title||'').trim();
+ if(blockedTitle(title))return {};
+ const description=String(payload?.description||'').trim().slice(0,1000);
+ const testWords=(title+' '+(hint.title||'')).toLowerCase().split(/[^a-z0-9]+/).filter(x=>x.length>3&&!['with','from','shop','sale','mens','womens','product','official','image','brand','clothing','online','store'].includes(x));
+ const ids=decodeURIComponent(new URL(base).pathname).match(/\d{5,}/g)||[];
+ const candidates=[];
+ for(const m of body.matchAll(/!\[([^\]\n]*)\]\(<?(https?:\/\/[^\s<>]+?|\/\/[^\s<>]+?)>?(?:\s+"[^"]*")?\)/g)){
+  let image=validURL(m[2],base),alt=m[1];if(!image)continue;let u=new URL(image),s=(alt+' '+u.pathname).toLowerCase();
+  if(/(?:^|[\W_])(?:logo|icon|sprite|favicon|payment|placeholder|newsletter|banner|advertisement|social|swatch|avatar|rating|qr-code)(?:$|[\W_])|\.svg(?:$|[?#])/i.test(s))continue;
+  let score=0;for(let term of new Set(testWords))if(s.includes(term))score+=3;for(let id of ids)if(u.pathname.includes(id)||u.pathname.includes(id.slice(0,7)))score+=8;
+  if(/(?:product|pdp|catalog|item_photo|cdn\.shopify|image\.hm|images\.asos|scene7|media\.cos|\/products\/)/i.test(image))score+=4;
+  if(/(?:\.jpe?g|\.webp|\.png|\.avif)(?:$|[?#])/i.test(image))score+=2;
+  if(/(?:recommend|similar|related|you may|also like|recently viewed)/i.test(alt))score-=9;
+  if(/(?:front|flat lay|flatlay|packshot|product shot|ghost mannequin)/i.test(alt))score+=2;
+  if(/(?:back view|detail shot|close.up|side view)/i.test(alt))score-=2;
+  // Prefer an image with product-identifying evidence, not a generic hero or navigation image.
+  if(score>=5)candidates.push({image,score});
+ }
+ if(payload?.images&&typeof payload.images==='object'&&!Array.isArray(payload.images)){for(const [alt,value] of Object.entries(payload.images)){const image=validURL(firstString(value),base);if(!image)continue;let s=(alt+' '+image).toLowerCase();if(/logo|icon|banner|sprite|\.svg/i.test(s))continue;let score=[...new Set(testWords)].filter(x=>s.includes(x)).length*3+ids.filter(x=>s.includes(x)).length*8;if(score>=6)candidates.push({image,score})}}
+ candidates.sort((a,b)=>b.score-a.score);
+ return {title,description,image:candidates[0]?.image||''};
+}
 async function importProduct(){
- let raw=$('fUrl').value.trim(),url=validURL(raw);if(!url){importStatus('Paste a valid public product URL.');return}
+ let raw=$('fUrl').value.trim(),url=productURL(raw);if(!url){importStatus('Paste a valid public product URL.');return}
  let u=new URL(url),version=formVersion;if(importController)importController.abort();let controller=new AbortController();importController=controller;
  $('importBtn').disabled=true;$('importBtn').textContent='IMPORTING…';importStatus('Looking for the product photo and details…');
- let data=slugDetails(u),source='Link-based suggestions',metadata=false;
+ let data=slugDetails(u),source='Link-based suggestions',limited=false;
  try{
- if(u.hostname.replace(/^www\./,'')==='cos.com'&&/1357675001(?:\/)?$/.test(u.pathname)){
+ const cached=await getCachedProduct(url);
+ if(cached){data=mergeDetails(data,cached);source='Saved product details'}
+ else if(u.hostname.replace(/^www\./,'')==='cos.com'&&/1357675001(?:\/)?$/.test(u.pathname)){
  data=mergeDetails(data,{title:'Oversized Brushed Jersey Shirt — Steel Grey',brand:'COS',color:'Grey',category:'Top',material:'56% cotton, 44% wool',description:'Oversized brushed cotton-wool jersey shirt with button closure.',image:'https://www.cos.com/ja-jp/photo/item_photo/1357675/z-1357675_08-112-1010016-2.jpg?1797293717='});
- source='Verified COS product photo';metadata=true;
- }else if(importCache.has(url)){data=importCache.get(url);source='Previously imported details';metadata=true}
- else {
- try{let r=await timedFetch(url,controller.signal,5000);if(r.ok){let d=parseMetadata(await r.text(),url);if(!blockedTitle(d.title)){data=mergeDetails(data,d);metadata=!!d.image;source='Retailer product metadata'}}}catch(e){}
+ source='Verified COS product photo';
+ }else if(publicRetailURL(url)){
+ // Shopify storefronts expose public product JSON. Try it alongside ordinary page metadata.
+ const tasks=[(async()=>{try{let r=await timedFetch(url,controller.signal,5000);if(r.ok){let d=parseMetadata(await r.text(),url);if(!blockedTitle(d.title))return d}}catch(e){}return {}})()];
+ const shop=u.pathname.match(/^(.*\/products\/[^/]+)\/?$/);
+ if(shop)tasks.push((async()=>{try{let endpoint=new URL(shop[1]+'.js',u.origin),r=await timedFetch(endpoint.href,controller.signal,4500);if(r.ok)return parseShopifyProduct(await r.json(),url,u.searchParams.get('variant'))}catch(e){}return {}})());
+ let results=await Promise.all(tasks);for(const d of results){if(d.title&&!blockedTitle(d.title)){data=mergeDetails(data,d);source='Retailer product details'}}
  if(!data.image&&!controller.signal.aborted){
- try{let r=await timedFetch('https://api.microlink.io/?url='+encodeURIComponent(url),controller.signal,12000);
- if(r.status===429){source='Free import limit reached'}
- else if(r.ok){let p=await r.json(),d=p.data||{};if(p.status==='success'&&!blockedTitle(d.title)){data=mergeDetails(data,{title:d.title,brand:data.brand||firstString(d.publisher),image:validURL(firstString(d.image),url),description:firstString(d.description)});metadata=true;source='Product link metadata'}}
+ if(Date.now()<serviceCooldown.reader)limited=true;else {
+ importStatus('Trying another free product reader…');
+ try{const r=await timedFetch('https://r.jina.ai/'+url,controller.signal,14500);if(r.status===429){rememberLimit('reader',r,60000);limited=true}else if(r.ok){const d=readerProduct(await r.text(),url,data);if(d.title&&!blockedTitle(d.title)){data=mergeDetails(data,d);if(d.image)source='Free product reader'}}}catch(e){}
+ }
+ }
+ if(!data.image&&!controller.signal.aborted){
+ if(Date.now()<serviceCooldown.microlink)limited=true;else{
+ importStatus('Checking the alternate metadata service…');
+ try{let r=await timedFetch('https://api.microlink.io/?url='+encodeURIComponent(url),controller.signal,10000);
+ if(r.status===429){rememberLimit('microlink',r,30*60000);limited=true}
+ else if(r.ok){let p=await r.json(),d=p.data||{};if(p.status==='success'&&!blockedTitle(d.title)){data=mergeDetails(data,{title:d.title,brand:data.brand||firstString(d.publisher),image:validURL(firstString(d.image),url),description:firstString(d.description)});if(data.image)source='Product link metadata'}else if(/limit|quota|rate/i.test(String(p.code||'')+' '+String(p.message||''))){rememberLimit('microlink',r,30*60000);limited=true}}
  }catch(e){}
  }
- if(data.image)importCache.set(url,data);
  }
+ }
+ if(data.image&&!controller.signal.aborted)await cacheProduct(url,data);
  if(version!==formVersion||controller.signal.aborted||$('fUrl').value.trim()!==raw)return;
- let name=cleanName(data.title);if(name)$('fName').value=name;if(data.brand)$('fBrand').value=data.brand;
+ const name=cleanName(data.title);if(name)$('fName').value=name;if(data.brand)$('fBrand').value=data.brand;
  let category=cats.includes(data.category)||data.category==='Accessories'?data.category:inferCategory((data.category||'')+' '+name);
- let color=inferColor((data.color||'')+' '+name);if(category)$('fCat').value=category;if(color)$('fColor').value=color;
+ let color=inferColor((data.color||'')+' '+data.title);if(category)$('fCat').value=category;if(color)$('fColor').value=color;
  if(data.material)$('fMaterial').value=data.material;if(data.price)$('fPrice').value=data.price;if(data.description)$('fDescription').value=String(data.description).slice(0,1000);
- if(data.image&&!photoData){photoVersion++;originalPhoto='';$('fImage').value=data.image;photoRemoved=false;updatePreview();cleanCurrentPhoto(true)}
- importStatus(source+'. '+(data.image?'Photo found — review before saving.':'No image available. Upload a photo from your iPad or paste an image URL.'));
+ if(data.image&&!photoData){photoVersion++;originalPhoto='';photoRemoved=false;if(data.image.startsWith('data:image/')){photoData=data.image;$('fImage').value=''}else $('fImage').value=data.image;updatePreview();cleanCurrentPhoto(true)}
+ importStatus(data.image?source+'. Photo found — review before saving.':(limited?'A free provider is temporarily limited. Details suggested from your link; add a photo now or try again later.':'Details suggested from your link. The store did not provide a usable photo; upload one or paste an image URL.'));
  }catch(e){if(version===formVersion&&!controller.signal.aborted)importStatus('Could not import this link. You can still edit the item manually.')}
  finally{if(importController===controller){importController=null;$('importBtn').disabled=false;$('importBtn').textContent='IMPORT LINK'}}
 }
 $('importBtn').onclick=importProduct;
 $('fUrl').addEventListener('paste',()=>{let v=formVersion;setTimeout(()=>{if(v===formVersion&&validURL($('fUrl').value.trim()))importProduct()},80)});
 $('addSaveBtn').onclick=async()=>{
+ if(!canEdit())return;
  let url=$('fUrl').value.trim(),name=$('fName').value.trim();if(!name&&url){try{name=slugDetails(new URL(url)).title}catch(e){}}if(!name){toast('Enter an item name first');return}
  let image=$('fImage').value.trim()||photoData;if(image&&!image.startsWith('data:')&&!validURL(image)){toast('Use a valid image URL or upload a photo');return}
  let old=items.find(x=>x.id===editingId),id=old?.id||'i'+Date.now(),data={...old,id,url,name,brand:$('fBrand').value.trim(),cat:$('fCat').value,color:$('fColor').value,style:$('fStyle').value,season:$('fSeason').value,image,originalImage:originalPhoto,cleanupMode:$('cleanupMode').value,material:$('fMaterial').value.trim(),price:$('fPrice').value.trim(),description:$('fDescription').value.trim()};
  let next=old?items.map(x=>x.id===id?data:x):[data,...items];
- try{localStorage.setItem(KEY,JSON.stringify(next))}catch(e){toast('Storage is full. Try a smaller photo or remove an unused item.');return}
- items=next;cats.forEach(c=>{if(current[c]===id&&c!==data.cat)current[c]=null});if(cats.includes(data.cat)&&!current[data.cat])current[data.cat]=id;
- closeItemForm();render();toast(old?'Changes saved':'Added to your wardrobe');
+ const version=formVersion;$('addSaveBtn').disabled=true;$('addSaveBtn').textContent='SAVING…';
+ try{await commitWardrobe(next,saved)}catch(e){saveFailure(e);if(version===formVersion){$('addSaveBtn').disabled=false;$('addSaveBtn').textContent=old?'SAVE CHANGES':'ADD TO WARDROBE'}return}
+ cats.forEach(c=>{if(current[c]===id&&c!==data.cat)current[c]=null});if(cats.includes(data.cat)&&!current[data.cat])current[data.cat]=id;
+ if(version===formVersion)closeItemForm();render();toast(old?'Changes saved':'Added to your wardrobe');
 };
 async function getWeather(){if(!navigator.geolocation){$('weatherDesc').textContent='Location unavailable. You can still style manually.';return}navigator.geolocation.getCurrentPosition(async pos=>{try{let {latitude,longitude}=pos.coords;let r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,precipitation,weather_code&daily=temperature_2m_max,temperature_2m_min&temperature_unit=celsius&timezone=auto`);let d=await r.json();weather={temp:d.current.temperature_2m,code:d.current.weather_code,rain:d.current.precipitation,location:'Your location'};let desc=weatherDesc(weather.code);$('weatherTemp').textContent=`${Math.round(weather.temp)}°C · ${desc}`;$('weatherDesc').textContent=weather.rain>0?'Rain in the current conditions — consider a shell or waterproof shoes.':weather.temp<12?'Cool conditions — build in a warm outer layer.':weather.temp<21?'Mild conditions — light layers work well.':'Warm conditions — keep the outfit breathable.';$('weatherRange').textContent=`H ${Math.round(d.daily.temperature_2m_max[0])}° · L ${Math.round(d.daily.temperature_2m_min[0])}°`;$('weatherAdvice').textContent=weather.rain>0?'Rain-aware suggestions':'Local forecast';$('topWeather').textContent=`${Math.round(weather.temp)}°C · ${desc}`;renderOutfit()}catch(e){$('weatherDesc').textContent='Could not load weather. Check your connection.'}},()=>{$('weatherDesc').textContent='Location permission was not granted. Weather styling is still available manually.'},{timeout:10000})}
 function weatherDesc(c){if(c===0)return'Sunny';if(c<=3)return'Partly cloudy';if(c<=48)return'Foggy';if(c<=67)return'Rain';if(c<=77)return'Snow';if(c<=82)return'Showers';return'Thunderstorms'}
 $('weatherBtn').onclick=getWeather;
-$('dateText').textContent=new Date().toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});render();getWeather();
+$('dateText').textContent=new Date().toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});initializeStorage().then(getWeather);
 </script>
 </body></html>
