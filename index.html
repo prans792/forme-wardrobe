@@ -24,6 +24,10 @@
 .preview img{width:112px;height:140px;flex:0 0 112px;object-fit:contain;object-position:center;padding:8px;background:var(--photo-bg);mix-blend-mode:multiply}
 .preview>div{min-width:0}.photo-tools{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}.photo-tools .btn{padding:8px 10px;font-size:10px}
 @media(max-width:400px){.preview{gap:8px;padding:8px}.preview img{width:85px;height:106px;flex-basis:85px}}
+.item-img img.is-cutout,.slot-photo img.is-cutout,.minirow .mini-photo img.is-cutout,.preview img.is-cutout{mix-blend-mode:normal}
+.closet-tools #search{min-width:160px;flex:1 1 210px}.closet-tools select{flex:0 1 auto;max-width:100%}
+.cleanup-settings{display:flex;align-items:center;gap:7px;margin-top:9px;flex-wrap:wrap}.cleanup-settings label{font-size:10px;margin:0}.cleanup-settings select{width:auto;max-width:100%;font-size:11px;padding:6px 8px}
+@media(max-width:700px){.closet-tools #search{flex-basis:100%}.closet-tools select{flex:1 1 120px;min-width:0}}
 </style>
 </head>
 <body>
@@ -41,7 +45,7 @@
 </main>
 <main id="closetPage" class="hidden">
 <div class="hero"><div><div class="eyebrow">YOUR COLLECTION</div><h1>My closet.</h1><div class="sub">Everything you own, thoughtfully organized.</div></div><button class="btn green" id="addBtn">＋ ADD A PIECE</button></div>
-<div class="closet-tools"><input class="field" id="search" placeholder="Search your wardrobe…" style="flex:1"><select class="field" id="filter"><option value="All">All categories</option><option>Outerwear</option><option>Top</option><option>Inner shirt</option><option>Bottoms</option><option>Shoes</option><option>Accessories</option></select></div>
+<div class="closet-tools"><input class="field" id="search" placeholder="Search your wardrobe…" style="flex:1"><select class="field" id="filter"><option value="All">All categories</option><option>Outerwear</option><option>Top</option><option>Inner shirt</option><option>Bottoms</option><option>Shoes</option><option>Accessories</option></select><select class="field" id="brandFilter" aria-label="Filter by brand"><option value="all">All brands</option></select><select class="field" id="brandSort" aria-label="Sort wardrobe"><option value="newest">Recently added</option><option value="brandAsc">Brand A–Z</option><option value="brandDesc">Brand Z–A</option></select></div>
 <div class="closet-grid" id="closetGrid"></div><div class="hint">Tap Edit on a piece to update its details or photo. Import links whenever supported, or select a photo from your device. Your wardrobe stays on this device.</div>
 </main>
 <main id="savedPage" class="hidden">
@@ -59,7 +63,7 @@
 <div><label>STYLE</label><select class="field" id="fStyle"><option>Minimal</option><option>Smart casual</option><option>Streetwear</option><option>Classic</option><option>Sporty</option><option>Formal</option><option>Outdoor</option></select></div>
 <div><label>SEASON</label><select class="field" id="fSeason"><option>All-season</option><option>Spring</option><option>Summer</option><option>Autumn</option><option>Winter</option></select></div>
 <div><label for="fMaterial">MATERIAL (OPTIONAL)</label><input class="field" id="fMaterial" placeholder="Cotton, wool…"></div><div><label for="fPrice">PRICE (OPTIONAL)</label><input class="field" id="fPrice" placeholder="$…"></div><div class="wide"><label for="fDescription">DETAILS (OPTIONAL)</label><textarea class="field" id="fDescription" rows="2" placeholder="Fit, fabric, or your notes"></textarea></div>
-<div class="wide"><div id="imagePreview" class="preview"><img id="previewImg" class="hidden" alt="Product photo preview"><div><div id="previewText" class="hint">No photo selected</div><div class="photo-tools"><button type="button" class="btn light hidden" id="cleanPhoto">CLEAN BACKGROUND</button><button type="button" class="btn light hidden" id="restorePhoto">RESTORE ORIGINAL</button><button type="button" class="btn light hidden" id="removePhoto">REMOVE PHOTO</button></div></div></div></div>
+<div class="wide"><div id="imagePreview" class="preview"><img id="previewImg" class="hidden" alt="Product photo preview"><div><div id="previewText" class="hint">No photo selected</div><div class="cleanup-settings hidden" id="cleanupSettings"><label for="cleanupMode">Cleanup strength</label><select class="field" id="cleanupMode"><option value="auto">Auto</option><option value="gentle">Gentle · light clothing</option><option value="balanced">Balanced</option><option value="strong">Strong · uneven color</option></select></div><div class="photo-tools"><button type="button" class="btn light hidden" id="cleanPhoto">CLEAN BACKGROUND</button><button type="button" class="btn light hidden" id="restorePhoto">RESTORE ORIGINAL</button><button type="button" class="btn light hidden" id="removePhoto">REMOVE PHOTO</button></div></div></div></div>
 <div class="wide"><label>IMAGE URL (OPTIONAL)</label><input class="field" id="fImage" placeholder="Direct link to a product image"></div>
 <div class="wide"><label>OR UPLOAD A PRODUCT PHOTO</label><input class="field" id="fFile" type="file" accept="image/*"></div>
 </div><div class="hint">For a product image, use the image's direct address (often ends in .jpg, .png or .webp), or save the product photo to your iPad and upload it here.</div>
@@ -74,9 +78,13 @@ const $=id=>document.getElementById(id);
 function persist(){localStorage.setItem(KEY,JSON.stringify(items));localStorage.setItem(SKEY,JSON.stringify(saved));render()}
 function esc(s=''){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function toast(t){$('toast').textContent=t;$('toast').classList.add('show');setTimeout(()=>$('toast').classList.remove('show'),2200)}
-function imageHTML(it){return it.image?`<img src="${esc(it.image)}" alt="${esc(it.name)}" onerror="this.style.display='none'">`:''}
+function imageHTML(it){return it.image?`<img class="${it.originalImage?'is-cutout':''}" src="${esc(it.image)}" alt="${esc(it.name)}" onerror="this.style.display='none'">`:''}
 function render(){ $('countNav').textContent=items.length?`(${items.length})`:'';renderCloset();renderOutfit();renderSaved()}
-function renderCloset(){let q=$('search').value.toLowerCase(),f=$('filter').value;let list=items.filter(x=>(f==='All'||x.cat===f)&&[x.name,x.brand,x.color,x.style].join(' ').toLowerCase().includes(q));$('closetGrid').innerHTML=list.length?list.map(it=>`<article class="item-card"><button class="delete" onclick="removeItem('${it.id}')">×</button><div class="item-img">${imageHTML(it)}</div><div class="item-meta"><b>${esc(it.name)}</b><span>${esc(it.brand||'')} · ${esc(it.cat)}</span><span>${esc(it.color)} · ${esc(it.style)}</span><span class="tag">${esc(it.season)}</span>${it.material?`<span>${esc(it.material)}</span>`:""}<button class="btn light" onclick="editItem(&quot;${it.id}&quot;)">EDIT ITEM</button></div></article>`).join(''):`<div class="empty" style="grid-column:1/-1">${items.length?'No pieces match your search.':'Your closet is waiting. Add your first piece to begin.'}</div>`}
+const brandCollator=new Intl.Collator(undefined,{sensitivity:'base',numeric:true});
+function brandKey(item){return String(item.brand||'').trim().toLocaleLowerCase()}
+function syncBrandFilter(){const select=$('brandFilter'),prev=select.value,brands=new Map();for(const item of items){let key=brandKey(item);if(key&&!brands.has(key))brands.set(key,String(item.brand).trim())}select.replaceChildren(new Option('All brands','all'));for(const [key,label] of [...brands].sort((a,b)=>brandCollator.compare(a[1],b[1])))select.add(new Option(label,'brand:'+key));if(items.some(x=>!brandKey(x)))select.add(new Option('No brand','none'));select.value=[...select.options].some(o=>o.value===prev)?prev:'all'}
+function closetSelection(list,q,category,brand,sort){let out=list.filter(x=>(category==='All'||x.cat===category)&&(brand==='all'||(brand==='none'?!brandKey(x):brand==='brand:'+brandKey(x)))&&[x.name,x.brand,x.color,x.style].join(' ').toLowerCase().includes(q));if(sort==='brandAsc'||sort==='brandDesc'){const order=sort==='brandAsc'?1:-1;out.sort((a,b)=>{let ak=brandKey(a),bk=brandKey(b);if(!ak&&bk)return 1;if(ak&&!bk)return -1;return order*brandCollator.compare(ak,bk)||brandCollator.compare(a.name||'',b.name||'')})}return out}
+function renderCloset(){syncBrandFilter();let q=$('search').value.trim().toLowerCase(),f=$('filter').value;let list=closetSelection(items,q,f,$('brandFilter').value,$('brandSort').value);$('closetGrid').innerHTML=list.length?list.map(it=>`<article class="item-card"><button class="delete" onclick="removeItem('${it.id}')">×</button><div class="item-img">${imageHTML(it)}</div><div class="item-meta"><b>${esc(it.name)}</b><span>${esc(it.brand||'')} · ${esc(it.cat)}</span><span>${esc(it.color)} · ${esc(it.style)}</span><span class="tag">${esc(it.season)}</span>${it.material?`<span>${esc(it.material)}</span>`:""}<button class="btn light" onclick="editItem(&quot;${it.id}&quot;)">EDIT ITEM</button></div></article>`).join(''):`<div class="empty" style="grid-column:1/-1">${items.length?'No pieces match your search.':'Your closet is waiting. Add your first piece to begin.'}</div>`}
 function removeItem(id){if(!confirm('Remove this piece from your wardrobe?'))return;items=items.filter(x=>x.id!==id);cats.forEach(c=>{if(current[c]===id)current[c]=null});persist();toast('Piece removed')}
 function optionsFor(cat){return items.filter(x=>x.cat===cat)}
 function renderOutfit(){let grid=$('outfitGrid');grid.innerHTML=cats.map((c,i)=>{let it=items.find(x=>x.id===current[c]);let opts=optionsFor(c);return `<div class="slot"><div class="slot-photo">${it?imageHTML(it):`<div class="slot-empty">${opts.length?'Choose a piece':'Add '+c.toLowerCase()}</div>`}<span class="slot-no">0${i+1}</span></div><div class="slot-info"><b>${c}</b><span>${it?esc(it.name):'Not selected'}</span><select aria-label="Choose ${c}" onchange="choose('${c}',this.value)"><option value="">Choose ${c.toLowerCase()}…</option>${opts.map(x=>`<option value="${x.id}" ${it&&it.id===x.id?'selected':''}>${esc(x.name)}${x.brand?' · '+esc(x.brand):''}</option>`).join('')}</select></div></div>`}).join('');let chosen=cats.map(c=>items.find(x=>x.id===current[c])).filter(Boolean);let unique=[...new Set(chosen.map(x=>x.color))];$('styleNotes').innerHTML=`<span>COLOR STORY <b>${unique.length?unique.join(' · '):'—'}</b></span><span>WEATHER FIT <b>${weather.temp===null?'—':(weather.temp<12?'Layered':weather.temp<21?'Light layers':'Warm-weather')}</b></span><span>PIECES <b>${chosen.length}/5 selected</b></span>`}
@@ -97,7 +105,7 @@ function importStatus(message){$('importStatus').textContent=message}
 function updatePreview(){
  let img=$('previewImg'),src=$('fImage').value.trim()||photoData;
  img.classList.toggle('hidden',!src);$('removePhoto').classList.toggle('hidden',!src);
- $('cleanPhoto').classList.toggle('hidden',!src||!!originalPhoto);$('restorePhoto').classList.toggle('hidden',!originalPhoto);$('cleanPhoto').disabled=false;
+ $('cleanPhoto').classList.toggle('hidden',!src);$('cleanupSettings').classList.toggle('hidden',!src);$('restorePhoto').classList.toggle('hidden',!originalPhoto);$('cleanPhoto').disabled=false;$('cleanPhoto').textContent=originalPhoto?'RE-CLEAN ORIGINAL':'CLEAN BACKGROUND';img.classList.toggle('is-cutout',!!originalPhoto);
  $('previewText').textContent=src?(originalPhoto?'Background cleaned · original can be restored':'Photo selected · fitted to your studio'):'No photo selected';
  img.onerror=()=>{img.classList.add('hidden');$('previewText').textContent='Photo could not load. Choose a photo from your iPad or another image URL.'};
  if(src)img.src=src;else img.removeAttribute('src');
@@ -108,12 +116,12 @@ function openItemForm(it){
  editingId=it?it.id:null;photoData=it?.image?.startsWith('data:')?it.image:'';originalPhoto=it?.originalImage||'';photoRemoved=false;
  const v={fUrl:it?.url||'',fName:it?.name||'',fBrand:it?.brand||'',fCat:it?.cat||'Top',fColor:it?.color||'Other',fStyle:it?.style||'Minimal',fSeason:it?.season||'All-season',fImage:it?.image&&!photoData?it.image:'',fMaterial:it?.material||'',fPrice:it?.price||'',fDescription:it?.description||''};
  for(const id of formFields)$(id).value=v[id];
- $('fFile').value='';$('modalTitle').textContent=it?'Edit wardrobe piece':'Add to your closet';$('addSaveBtn').textContent=it?'SAVE CHANGES':'ADD TO WARDROBE';$('addSaveBtn').disabled=false;$('importBtn').disabled=false;$('importBtn').textContent='IMPORT LINK';
+ $('cleanupMode').value=it?.cleanupMode||'auto';if(!$('cleanupMode').value)$('cleanupMode').value='auto';$('fFile').value='';$('modalTitle').textContent=it?'Edit wardrobe piece':'Add to your closet';$('addSaveBtn').textContent=it?'SAVE CHANGES':'ADD TO WARDROBE';$('addSaveBtn').disabled=false;$('importBtn').disabled=false;$('importBtn').textContent='IMPORT LINK';
  importStatus('Import may send the public product URL to Microlink, a free metadata service.');updatePreview();$('modalBack').classList.add('show');
 }
 function editItem(id){let it=items.find(x=>x.id===id);if(it)openItemForm(it)}
 $('addBtn').onclick=()=>openItemForm(null);$('cancelBtn').onclick=closeItemForm;
-$('search').oninput=renderCloset;$('filter').onchange=renderCloset;
+$('search').oninput=renderCloset;$('filter').onchange=renderCloset;$('brandFilter').onchange=renderCloset;$('brandSort').onchange=renderCloset;
 $('fImage').oninput=()=>{photoVersion++;photoData='';originalPhoto='';photoRemoved=false;$('fFile').value='';updatePreview()};
 $('removePhoto').onclick=()=>{photoVersion++;photoData='';originalPhoto='';photoRemoved=true;$('fImage').value='';$('fFile').value='';updatePreview()};
 $('restorePhoto').onclick=()=>{photoVersion++;let src=originalPhoto;originalPhoto='';photoData=src.startsWith('data:')?src:'';$('fImage').value=photoData?'':src;updatePreview();};
@@ -123,36 +131,77 @@ function loadImage(src,readable=false){
  img.onload=()=>{clearTimeout(timer);resolve(img)};img.onerror=()=>{clearTimeout(timer);reject(Error('This photo cannot be read for cleanup. Save it to Photos and upload it instead.'))};img.src=src});
 }
 function encodePhoto(canvas,quality=.84){const data=canvas.toDataURL('image/webp',quality);return data.startsWith('data:image/webp')?data:canvas.toDataURL('image/png')}
-async function isolateGarment(src){
- const img=await loadImage(src,true),c=document.createElement('canvas'),ratio=Math.min(1,800/Math.max(img.naturalWidth,img.naturalHeight));
- const w=c.width=Math.max(1,Math.round(img.naturalWidth*ratio)),h=c.height=Math.max(1,Math.round(img.naturalHeight*ratio)),n=w*h;
- const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(img,0,0,w,h);
- let frame;try{frame=ctx.getImageData(0,0,w,h)}catch(e){throw Error('This store blocks photo cleanup. Save the photo to your iPad and upload it instead.')}
- const p=frame.data,idx=(x,y)=>(y*w+x)*4,dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
- const corners=[[0,0],[w-1,0],[0,h-1],[w-1,h-1]].map(([x,y])=>{let samples=[];for(let dy=0;dy<Math.min(8,h);dy++)for(let dx=0;dx<Math.min(8,w);dx++){let i=idx(x===0?dx:w-1-dx,y===0?dy:h-1-dy);if(p[i+3]>24)samples.push([p[i],p[i+1],p[i+2]])}return samples.length?samples[0].map((_,k)=>samples.reduce((a,s)=>a+s[k],0)/samples.length):null});
- const opaque=corners.filter(Boolean),transparent=opaque.length===0;
- if(!transparent&&opaque.length!==4)throw Error('The photo already has partial transparency. A plain background works best.');
- const bg=transparent?[255,255,255]:opaque[0].map((_,k)=>opaque.reduce((a,s)=>a+s[k],0)/opaque.length);
- if(!transparent&&(Math.max(...opaque.map(s=>dist(s,bg)))>40||Math.min(...bg)<165||Math.max(...bg)-Math.min(...bg)>32))throw Error('This background is too complex. Use a product-only photo against a light, plain surface.');
- const seen=new Uint8Array(n),queue=new Int32Array(n);let head=0,tail=0;const threshold=39;
- const qualifies=j=>{let i=j*4;return p[i+3]<24||(!transparent&&Math.hypot(p[i]-bg[0],p[i+1]-bg[1],p[i+2]-bg[2])<=threshold)};
- function seed(j){if(!seen[j]&&qualifies(j)){seen[j]=1;queue[tail++]=j}}
+// Estimate the studio background from boundary pixels, not the garment color.
+// Retain enclosed white areas by removing only edge-connected background.
+function garmentMask(p,w,h,mode='auto',pale=false){
+ const n=w*h,median=a=>{a.sort((x,y)=>x-y);return a[Math.floor(a.length/2)]||0},distance=(r,g,b,c)=>Math.max(Math.abs(r-c[0]),Math.abs(g-c[1]),Math.abs(b-c[2]));
+ const perimeter=[];let step=Math.max(1,Math.floor(Math.min(w,h)/120));
+ function sample(x,y){let i=(y*w+x)*4;perimeter.push({x,y,r:p[i],g:p[i+1],b:p[i+2],a:p[i+3]})}
+ for(let x=0;x<w;x+=step){sample(x,0);sample(x,h-1)}for(let y=step;y<h-1;y+=step){sample(0,y);sample(w-1,y)}
+ const solid=perimeter.filter(s=>s.a>24),transparent=solid.length<perimeter.length*.35;
+ let expected=null,cutoff=0,edgeCutoff=0;
+ if(!transparent){
+  if(solid.length<12)throw Error('Not enough visible background to clean safely.');
+  const color=s=>[s.r,s.g,s.b],medColor=a=>[median(a.map(s=>s.r)),median(a.map(s=>s.g)),median(a.map(s=>s.b))];
+  // Find the dominant boundary color, even if the product touches a corner.
+  let best=[];for(let i=0;i<solid.length;i+=Math.max(1,Math.floor(solid.length/120))){const c=color(solid[i]),cluster=solid.filter(s=>distance(s.r,s.g,s.b,c)<=14);if(cluster.length>best.length)best=cluster}
+  const base=medColor(best);
+  const patch=Math.max(2,Math.min(12,Math.round(Math.min(w,h)*.03)));
+  function corner(rx,ry){const a=[];for(let y=0;y<patch;y++)for(let x=0;x<patch;x++){const i=((ry?h-1-y:y)*w+(rx?w-1-x:x))*4;if(p[i+3]>24)a.push({r:p[i],g:p[i+1],b:p[i+2]})}return a.length?medColor(a):base}
+  const corners=[corner(0,0),corner(1,0),corner(0,1),corner(1,1)];
+  const gradient=(x,y)=>{const u=x/Math.max(1,w-1),v=y/Math.max(1,h-1);return [0,1,2].map(k=>(corners[0][k]*(1-u)+corners[1][k]*u)*(1-v)+(corners[2][k]*(1-u)+corners[3][k]*u)*v)};
+  const uniform=()=>base;
+  function score(model){const errors=solid.map(s=>distance(s.r,s.g,s.b,model(s.x,s.y))).sort((a,b)=>a-b);return {coverage:errors.filter(e=>e<=17).length/solid.length,noise:errors[Math.floor(errors.length*.55)],lowNoise:errors[Math.floor(errors.length*.35)]}}
+  const flat=score(uniform),grad=score(gradient);
+  const useGradient=grad.coverage>flat.coverage+.06||(grad.coverage>=flat.coverage-.02&&grad.noise+2<flat.noise);
+  const fit=useGradient?grad:flat;expected=useGradient?gradient:uniform;
+  if(fit.coverage<.52)throw Error('Too many different background colors. Try a product-only photo or use your iPad’s subject lift.');
+  const nearWhite=Math.min(...base)>185&&Math.max(...base)-Math.min(...base)<36;
+  const strength=mode==='auto'?(pale||nearWhite?'gentle':'balanced'):mode;
+  // Gentle can distinguish subtle white-on-white edges; strong handles mildly uneven color.
+  cutoff=strength==='gentle'?Math.min(11,Math.max(2.5,fit.lowNoise*2+2)):strength==='strong'?Math.min(36,Math.max(18,fit.noise*2.2+8)):Math.min(23,Math.max(8,fit.noise*2+4));
+  edgeCutoff=strength==='gentle'?Math.max(3,fit.lowNoise*2+2):cutoff+1;
+ }
+ const evidence=new Uint8Array(n),deviation=new Float32Array(n);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const j=y*w+x,i=j*4;if(p[i+3]<24)continue;if(transparent){evidence[j]=1;continue}const d=distance(p[i],p[i+1],p[i+2],expected(x,y));deviation[j]=d;if(d>cutoff)evidence[j]=1}
+ // Weak contrast boundaries are still meaningful in white product photographs.
+ if(!transparent&&edgeCutoff<=cutoff+1){for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){let j=y*w+x;if(p[j*4+3]<24||deviation[j]<1)continue;let edge=Math.max(Math.abs(deviation[j-1]-deviation[j+1]),Math.abs(deviation[j-w]-deviation[j+w]));if(edge>edgeCutoff)evidence[j]=1}}
+ // A one-pixel morphological close bridges tiny holes in faint garment outlines.
+ function morph(input,dilate){const tmp=new Uint8Array(n),out=new Uint8Array(n);for(let y=0;y<h;y++)for(let x=0;x<w;x++){let j=y*w+x,a=input[j],b=x>0?input[j-1]:a,c=x<w-1?input[j+1]:a;tmp[j]=dilate?(a|b|c):(a&b&c)}for(let y=0;y<h;y++)for(let x=0;x<w;x++){let j=y*w+x,a=tmp[j],b=y>0?tmp[j-w]:a,c=y<h-1?tmp[j+w]:a;out[j]=dilate?(a|b|c):(a&b&c)}return out}
+ let boundary=transparent?evidence:morph(morph(evidence,true),false);
+ const removed=new Uint8Array(n),queue=new Int32Array(n);let head=0,tail=0;
+ function seed(j){if(!removed[j]&&!boundary[j]){removed[j]=1;queue[tail++]=j}}
  for(let x=0;x<w;x++){seed(x);seed((h-1)*w+x)}for(let y=0;y<h;y++){seed(y*w);seed(y*w+w-1)}
  while(head<tail){let j=queue[head++],x=j%w,y=(j/w)|0;if(x>0)seed(j-1);if(x<w-1)seed(j+1);if(y>0)seed(j-w);if(y<h-1)seed(j+w)}
- if(tail/n<.08||tail/n>.94)throw Error('Could not confidently separate the garment. Your original photo is unchanged.');
- let minX=w,minY=h,maxX=-1,maxY=-1,fg=0;
- for(let j=0;j<n;j++){let i=j*4;if(seen[j])p[i+3]=0;if(p[i+3]>24){let x=j%w,y=(j/w)|0;minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);fg++}}
- if(maxX-minX<w*.12||maxY-minY<h*.12||fg/n<.06)throw Error('Could not confidently isolate the garment. Your original photo is unchanged.');
+ if(!transparent&&(tail/n<.055||tail/n>.965))throw Error('The garment and background are too similar to separate safely. Try Gentle, or a different product photo.');
+ // Ignore isolated compression speckles without discarding separate shoes or layers.
+ const labels=new Int32Array(n),sizes=[0];let largest=0,label=0;
+ function labelPixel(j){if(!removed[j]&&!labels[j]&&p[j*4+3]>=24){labels[j]=label;queue[tail++]=j}}
+ for(let j=0;j<n;j++){if(removed[j]||labels[j]||p[j*4+3]<24)continue;label++;head=0;tail=0;labelPixel(j);while(head<tail){const k=queue[head++],x=k%w,y=(k/w)|0;if(x>0)labelPixel(k-1);if(x<w-1)labelPixel(k+1);if(y>0)labelPixel(k-w);if(y<h-1)labelPixel(k+w)}sizes[label]=tail;largest=Math.max(largest,tail)}
+ const minimum=Math.max(5,Math.round(n*.00015),Math.round(largest*.0015));let minX=w,minY=h,maxX=-1,maxY=-1,count=0;
+ for(let j=0;j<n;j++){if(removed[j]||!labels[j]||sizes[labels[j]]<minimum){removed[j]=1;continue}let x=j%w,y=(j/w)|0;minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);count++}
+ if(maxX-minX<w*.08||maxY-minY<h*.08||count/n<.035)throw Error('Not enough of the garment could be isolated. Your current photo was kept.');
+ // If a pale object has only a thin outline remaining, do not automatically erase it.
+ if(!transparent&&(pale||mode==='gentle')&&count/((maxX-minX+1)*(maxY-minY+1))<.13)throw Error('The clothing blends into the background. Your current photo was kept; try a photo with clearer edges.');
+ return {removed,minX,minY,maxX,maxY,count};
+}
+async function isolateGarment(src,mode='auto',pale=false){
+ const img=await loadImage(src,true),c=document.createElement('canvas'),ratio=Math.min(1,800/Math.max(img.naturalWidth,img.naturalHeight));
+ const w=c.width=Math.max(1,Math.round(img.naturalWidth*ratio)),h=c.height=Math.max(1,Math.round(img.naturalHeight*ratio));
+ if(w<8||h<8)throw Error('Choose a larger product photo.');
+ const ctx=c.getContext('2d',{willReadFrequently:true});ctx.drawImage(img,0,0,w,h);
+ let frame;try{frame=ctx.getImageData(0,0,w,h)}catch(e){throw Error('This store blocks photo cleanup. Save the photo to your iPad and upload it instead.')}
+ const p=frame.data,{removed,minX,minY,maxX,maxY}=garmentMask(p,w,h,mode,pale);
+ for(let j=0;j<removed.length;j++)if(removed[j])p[j*4+3]=0;
  ctx.putImageData(frame,0,0);const out=document.createElement('canvas');out.width=maxX-minX+1;out.height=maxY-minY+1;out.getContext('2d').drawImage(c,minX,minY,out.width,out.height,0,0,out.width,out.height);
  return encodePhoto(out);
 }
 async function cleanCurrentPhoto(auto=false){
- const src=$('fImage').value.trim()||photoData;if(!src||originalPhoto)return;
- if(auto&&['White','Cream','Beige'].includes($('fColor').value))return;
- const version=formVersion,op=++photoVersion,stillCurrent=()=>version===formVersion&&op===photoVersion&&src===($('fImage').value.trim()||photoData);
+ const current=$('fImage').value.trim()||photoData,src=originalPhoto||current;if(!src)return;
+ const oldOriginal=originalPhoto,mode=$('cleanupMode').value,pale=['White','Cream','Beige'].includes($('fColor').value),version=formVersion,op=++photoVersion,stillCurrent=()=>version===formVersion&&op===photoVersion&&current===($('fImage').value.trim()||photoData)&&oldOriginal===originalPhoto;
  $('cleanPhoto').disabled=true;$('previewText').textContent='Checking the background…';
- try{const next=await isolateGarment(src);if(!stillCurrent())return;originalPhoto=src;photoData=next;$('fImage').value='';updatePreview()}
- catch(e){if(stillCurrent()){$('cleanPhoto').disabled=false;$('previewText').textContent=auto?'Photo fitted to your studio · tap Clean Background to try again.':e.message||'Could not clean the background. Original kept.'}}
+ try{const next=await isolateGarment(src,mode,pale);if(!stillCurrent())return;originalPhoto=src;photoData=next;$('fImage').value='';updatePreview()}
+ catch(e){if(stillCurrent()){$('cleanPhoto').disabled=false;$('previewText').textContent=auto?'Photo kept as-is · try Clean Background or adjust strength.':e.message||'Could not clean the background. Current photo kept.'}}
 }
 $('cleanPhoto').onclick=()=>cleanCurrentPhoto(false);
 async function readPhoto(file){
@@ -216,7 +265,7 @@ $('fUrl').addEventListener('paste',()=>{let v=formVersion;setTimeout(()=>{if(v==
 $('addSaveBtn').onclick=async()=>{
  let url=$('fUrl').value.trim(),name=$('fName').value.trim();if(!name&&url){try{name=slugDetails(new URL(url)).title}catch(e){}}if(!name){toast('Enter an item name first');return}
  let image=$('fImage').value.trim()||photoData;if(image&&!image.startsWith('data:')&&!validURL(image)){toast('Use a valid image URL or upload a photo');return}
- let old=items.find(x=>x.id===editingId),id=old?.id||'i'+Date.now(),data={...old,id,url,name,brand:$('fBrand').value.trim(),cat:$('fCat').value,color:$('fColor').value,style:$('fStyle').value,season:$('fSeason').value,image,originalImage:originalPhoto,material:$('fMaterial').value.trim(),price:$('fPrice').value.trim(),description:$('fDescription').value.trim()};
+ let old=items.find(x=>x.id===editingId),id=old?.id||'i'+Date.now(),data={...old,id,url,name,brand:$('fBrand').value.trim(),cat:$('fCat').value,color:$('fColor').value,style:$('fStyle').value,season:$('fSeason').value,image,originalImage:originalPhoto,cleanupMode:$('cleanupMode').value,material:$('fMaterial').value.trim(),price:$('fPrice').value.trim(),description:$('fDescription').value.trim()};
  let next=old?items.map(x=>x.id===id?data:x):[data,...items];
  try{localStorage.setItem(KEY,JSON.stringify(next))}catch(e){toast('Storage is full. Try a smaller photo or remove an unused item.');return}
  items=next;cats.forEach(c=>{if(current[c]===id&&c!==data.cat)current[c]=null});if(cats.includes(data.cat)&&!current[data.cat])current[data.cat]=id;
